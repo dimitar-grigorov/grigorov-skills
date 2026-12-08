@@ -1,0 +1,22 @@
+{
+  "name": "grigorov-skills",
+  "owner": {
+    "name": "Dimitar Grigorov",
+    "url": "https://github.com/dimitar-grigorov"
+  },
+  "metadata": {
+    "description": "Agent skills by Dimitar Grigorov"
+  },
+  "plugins": [
+    {
+      "name": "youtube-subtitles",
+      "description": "A YouTube video's subtitles as plain text in the language of the original audio, through yt-dlp; never YouTube's machine translations.",
+      "version": "1.0.0",
+      "license": "MIT",
+      "source": "./",
+      "strict": false,
+      "skills": ["./skills/youtube-subtitles"],
+      "homepage": "https://github.com/dimitar-grigorov/grigorov-skills"
+    }
+  ]
+}

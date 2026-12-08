@@ -24,11 +24,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 from pathlib import Path
 
 LANG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9_-]{1,40})?")
-SPACE_RE = re.compile(r"[\s ]+")
-INVISIBLE = dict.fromkeys(map(ord, "‎‏﻿"))
+SPACE_RE = re.compile(r"[\s\N{NO-BREAK SPACE}]+")
+INVISIBLE = dict.fromkeys(map(ord, "\N{LEFT-TO-RIGHT MARK}\N{RIGHT-TO-LEFT MARK}\N{ZERO WIDTH NO-BREAK SPACE}"))
 
 COMMON = [
     "--ignore-config", "--no-playlist", "--skip-download", "--no-progress", "--color", "never",
@@ -50,11 +52,13 @@ HINTS = (
     (r"Unsupported URL|is not a valid URL", "this is not a video URL yt-dlp understands"),
 )
 
+PIP_LINE = 'python -m pip install --user --upgrade "yt-dlp[default]"'
 INSTALL = (
     "yt-dlp is not installed. Either line works, no admin rights needed:\n"
     "  winget install --id yt-dlp.yt-dlp --exact\n"
-    '  python -m pip install --user --upgrade "yt-dlp[default]"'
+    f"  {PIP_LINE}"
 )
+RELEASES = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"
 
 
 class Failure(Exception):
@@ -76,14 +80,55 @@ def find_ytdlp() -> list[str] | None:
     return None
 
 
+def latest_version(cache_dir: Path) -> str | None:
+    """The newest yt-dlp release, asked from GitHub at most every 12 hours; None when offline."""
+    cache = cache_dir / "yt-dlp-latest.txt"
+    try:
+        if time.time() - cache.stat().st_mtime < 12 * 3600:
+            return cache.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        pass
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "youtube-subtitles-skill"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(RELEASES, headers=headers), timeout=5) as r:
+            tag = str(json.load(r).get("tag_name") or "")
+    except (OSError, ValueError):
+        return None
+    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}(?:\.\d+)?", tag):
+        return None
+    cache.write_text(tag, encoding="utf-8")
+    return tag
+
+
+def update_line(cmd: list[str]) -> str:
+    if len(cmd) > 1 or Path(cmd[0]).parent.name.lower() == "scripts":
+        return PIP_LINE
+    if "winget" in cmd[0].lower():
+        return "winget upgrade --id yt-dlp.yt-dlp"
+    return "yt-dlp -U"
+
+
+def version_status(cmd: list[str], cache_dir: Path, local: str | None = None) -> str:
+    """'2026.10.26, latest is 2026.12.06; update: ...': YouTube breaks old yt-dlp versions within weeks."""
+    if not local:
+        local = run(cmd, ["--version"])[1].strip() or "unknown"
+    latest = latest_version(cache_dir)
+    if not latest:
+        return f"{local} (latest release unknown)"
+    key = lambda v: tuple(int(n) for n in re.findall(r"\d+", v))  # noqa: E731
+    if key(local) >= key(latest):
+        return f"{local}, the latest"
+    return f"{local}, latest is {latest}; update: {update_line(cmd)}"
+
+
 def hint(text: str) -> str | None:
     return next((h for pattern, h in HINTS if re.search(pattern, text, re.IGNORECASE)), None)
 
 
-def failed(what: str, text: str) -> Failure:
+def failed(what: str, text: str, version: str) -> Failure:
     reason = hint(text) or "reason not recognised; an outdated yt-dlp is the usual cause, update it and retry"
     errors = [ln for ln in text.splitlines() if ln.startswith("ERROR:")][-3:]
-    return Failure(f"{what} failed: {reason}" + "".join(f"\n  {e}" for e in errors))
+    return Failure(f"{what} failed: {reason}" + "".join(f"\n  {e}" for e in errors) + f"\nyt-dlp    {version}")
 
 
 def base(code: str) -> str:
@@ -256,9 +301,10 @@ def main() -> int:
         code, out = run(cmd, common + ["--write-info-json", "-P", work, "-o", "info", "--", a.url])
         info = Path(work) / "info.info.json"
         if code or not info.is_file():
-            raise failed("Reading the video", out)
+            raise failed("Reading the video", out, version_status(cmd, a.out_dir))
         meta = json.loads(info.read_text(encoding="utf-8"))
         v = Video(meta)
+        version = version_status(cmd, a.out_dir, (meta.get("_version") or {}).get("version"))
 
         if not (v.manual or v.auto):
             reason = hint(out)
@@ -272,6 +318,7 @@ def main() -> int:
             print(f"speech    {', '.join(v.origs) or 'none'}   (YouTube's speech recognition)")
             if len(v.auto) > len(v.origs):
                 print(f"skipped   {len(v.auto) - len(v.origs)} machine translations")
+            print(f"yt-dlp    {version}")
             return 0
 
         track, kind = v.choose(a.lang)
@@ -281,7 +328,7 @@ def main() -> int:
                      [flag, "--sub-langs", track, "--sub-format", "json3", "-P", work, "-o", "sub"])
         sub = Path(work) / f"sub.{track}.json3"
         if not sub.is_file():
-            raise failed(f"Downloading track {track}", out)
+            raise failed(f"Downloading track {track}", out, version)
         cues = clean(json.loads(sub.read_text(encoding="utf-8")).get("events"), rolling=kind == "auto")
     if not cues:
         raise Failure(f"Track {track} is empty.")
@@ -310,6 +357,7 @@ def main() -> int:
             print(f"  [{fmt_time(ch.get('start_time') or 0)}] {ch.get('title', '')}")
     print(f"lines     {len(lines)}, one per {max(5, a.every)} s of speech")
     print(f"file      {path}")
+    print(f"yt-dlp    {version}")
     return 0
 
 

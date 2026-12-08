@@ -35,6 +35,8 @@ $Utf8 = New-Object Text.UTF8Encoding $false
 $Invisible = '[' + [char]0x200E + [char]0x200F + [char]0xFEFF + ']'
 $Space = '[\s' + [char]0x00A0 + ']+'
 $LangRe = '^[A-Za-z]{2,3}(-[A-Za-z0-9_-]{1,40})?$'
+$PipLine = 'python -m pip install --user --upgrade "yt-dlp[default]"'
+$Releases = 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest'
 
 function Stop-WithError([string]$Message, [int]$Code = 1) {
     [Console]::Error.WriteLine($Message)
@@ -69,6 +71,46 @@ function Invoke-YtDlp([string[]]$Arguments) {
     Invoke-Native $script:YtDlp[0] (@($script:YtDlp | Select-Object -Skip 1) + $Arguments)
 }
 
+# The newest yt-dlp release, asked from GitHub at most every 12 hours; $null when offline.
+function Get-LatestYtDlp {
+    $cache = Join-Path $OutDir 'yt-dlp-latest.txt'
+    if ((Test-Path $cache) -and ((Get-Date) - (Get-Item $cache).LastWriteTime).TotalHours -lt 12) {
+        $tag = [IO.File]::ReadAllText($cache).Trim()
+        if ($tag) { return $tag } else { return $null }
+    }
+    try {
+        # Windows PowerShell may still default to TLS 1.0, which GitHub refuses.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $headers = @{ 'User-Agent' = 'youtube-subtitles-skill'; Accept = 'application/vnd.github+json' }
+        $tag = [string](Invoke-RestMethod -Uri $Releases -Headers $headers -TimeoutSec 5 -UseBasicParsing).tag_name
+    }
+    catch { return $null }
+    if ($tag -notmatch '^\d{4}\.\d{2}\.\d{2}(\.\d+)?$') { return $null }
+    [IO.File]::WriteAllText($cache, $tag)
+    return $tag
+}
+
+function Get-UpdateLine {
+    $exe = $script:YtDlp[0]
+    if ($script:YtDlp.Count -gt 1 -or (Split-Path (Split-Path $exe -Parent) -Leaf) -eq 'Scripts') { return $PipLine }
+    if ($exe -match 'winget') { return 'winget upgrade --id yt-dlp.yt-dlp' }
+    return 'yt-dlp -U'
+}
+
+function ConvertTo-VersionKey([string]$Version) {
+    (@([regex]::Matches($Version, '\d+') | ForEach-Object { '{0:D10}' -f [int64]$_.Value })) -join '.'
+}
+
+# '2026.10.26, latest is 2026.12.06; update: ...': YouTube breaks old yt-dlp versions within weeks.
+function Get-VersionStatus([string]$Local) {
+    if (-not $Local) { $Local = (Invoke-YtDlp @('--version')).Text.Trim() }
+    if (-not $Local) { $Local = 'unknown' }
+    $latest = Get-LatestYtDlp
+    if (-not $latest) { return "$Local (latest release unknown)" }
+    if ((ConvertTo-VersionKey $Local) -ge (ConvertTo-VersionKey $latest)) { return "$Local, the latest" }
+    return "$Local, latest is $latest; update: $(Get-UpdateLine)"
+}
+
 $Hints = @(
     @('Sign in to confirm you.re not a bot', 'YouTube wants proof that this IP is not a bot; wait an hour or try another network'),
     @('content isn.t available, try again later', 'YouTube is rate-limiting this IP, which can last up to an hour'),
@@ -86,11 +128,12 @@ function Get-Hint([string]$Text) {
     return $null
 }
 
-function Stop-YtDlpFailed([string]$What, [string]$Text) {
+function Stop-YtDlpFailed([string]$What, [string]$Text, [string]$Version) {
     $hint = Get-Hint $Text
     if (-not $hint) { $hint = 'reason not recognised; an outdated yt-dlp is the usual cause, update it and retry' }
     $errors = @($Text -split "`n" | Where-Object { $_ -match '^ERROR:' } | Select-Object -Last 3)
-    Stop-WithError ("$What failed: $hint" + $(if ($errors) { "`n  " + ($errors -join "`n  ") } else { '' }))
+    Stop-WithError ("$What failed: $hint" + $(if ($errors) { "`n  " + ($errors -join "`n  ") } else { '' }) +
+        "`nyt-dlp    $Version")
 }
 
 # 'en-US', 'en-orig' and 'EN' all become 'en'.
@@ -145,8 +188,9 @@ try {
     # Probe: metadata, audio languages and the track list in one player request.
     $r = Invoke-YtDlp ($common + @('--write-info-json', '-P', $work, '-o', 'info', '--', $Url))
     $infoPath = Join-Path $work 'info.info.json'
-    if ($r.Code -ne 0 -or -not (Test-Path $infoPath)) { Stop-YtDlpFailed 'Reading the video' $r.Text }
+    if ($r.Code -ne 0 -or -not (Test-Path $infoPath)) { Stop-YtDlpFailed 'Reading the video' $r.Text (Get-VersionStatus) }
     $meta = [IO.File]::ReadAllText($infoPath, $Utf8) | ConvertFrom-Json
+    $version = Get-VersionStatus $(if ($meta._version) { $meta._version.version })
 
     $manual = Get-TrackKeys $meta.subtitles
     $auto = Get-TrackKeys $meta.automatic_captions
@@ -188,6 +232,7 @@ try {
         Write-Output "uploaded  $(if ($manual) { $manual -join ', ' } else { 'none' })"
         Write-Output "speech    $(if ($origs) { $origs -join ', ' } else { 'none' })   (YouTube's speech recognition)"
         if ($auto.Count -gt $origs.Count) { Write-Output "skipped   $($auto.Count - $origs.Count) machine translations" }
+        Write-Output "yt-dlp    $version"
         exit 0
     }
 
@@ -214,7 +259,7 @@ try {
     $r = Invoke-YtDlp (@('--load-info-json', $infoPath) + $common +
         @($flag, '--sub-langs', $code, '--sub-format', 'json3', '-P', $work, '-o', 'sub'))
     $subPath = Join-Path $work "sub.$code.json3"
-    if (-not (Test-Path $subPath)) { Stop-YtDlpFailed "Downloading track $code" $r.Text }
+    if (-not (Test-Path $subPath)) { Stop-YtDlpFailed "Downloading track $code" $r.Text $version }
     $doc = [IO.File]::ReadAllText($subPath, $Utf8) | ConvertFrom-Json
 
     # One entry per caption line; automatic captions re-show and grow the previous line.
@@ -272,6 +317,7 @@ try {
     }
     Write-Output "lines     $lineCount, one per $Every s of speech"
     Write-Output "file      $file"
+    Write-Output "yt-dlp    $version"
 }
 finally {
     Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue

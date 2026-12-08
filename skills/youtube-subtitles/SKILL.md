@@ -37,8 +37,11 @@ Only when yt-dlp is missing or fails. Give the user the line to run; never insta
 
 Subtitles need neither ffmpeg nor Deno. Node, when installed, is passed to yt-dlp as its JavaScript
 runtime; without one yt-dlp warns that the mode is deprecated, and subtitles still came through in
-December 2026. YouTube changes often, so an old yt-dlp is the usual cause of a failure: update with
-`winget upgrade --id yt-dlp.yt-dlp` or the pip line again.
+December 2026.
+
+YouTube changes often, so an old yt-dlp is the usual cause of a failure. The script's last line,
+`yt-dlp`, compares the installed version with the latest release (asked from GitHub at most every 12
+hours); when it is behind, tell the user and give the update line it shows.
 
 ## By hand
 

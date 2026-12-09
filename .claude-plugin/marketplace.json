@@ -11,7 +11,7 @@
     {
       "name": "youtube-subtitles",
       "description": "A YouTube video's subtitles as plain text in the language of the original audio, through yt-dlp; never YouTube's machine translations.",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "license": "MIT",
       "source": "./",
       "strict": false,

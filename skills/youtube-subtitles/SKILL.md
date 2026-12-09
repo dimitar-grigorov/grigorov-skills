@@ -34,6 +34,7 @@ Only when yt-dlp is missing or fails. Give the user the line to run; never insta
 - `winget install --id yt-dlp.yt-dlp --exact`: one exe, no admin rights, no Python. The script finds
   it at once; a plain `yt-dlp` command needs a new terminal.
 - With Python: `python -m pip install --user --upgrade "yt-dlp[default,curl-cffi]"`.
+- Linux where pip refuses (Debian, Ubuntu): `pipx install --force "yt-dlp[default,curl-cffi]"`.
 
 Without curl_cffi YouTube rate-limits subtitles sooner; the winget exe has it. Check:
 `yt-dlp --list-impersonate-targets`.

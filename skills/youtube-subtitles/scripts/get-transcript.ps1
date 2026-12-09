@@ -35,7 +35,9 @@ $Utf8 = New-Object Text.UTF8Encoding $false
 $Invisible = '[' + [char]0x200E + [char]0x200F + [char]0xFEFF + ']'
 $Space = '[\s' + [char]0x00A0 + ']+'
 $LangRe = '^[A-Za-z]{2,3}(-[A-Za-z0-9_-]{1,40})?$'
-$PipLine = 'python -m pip install --user --upgrade "yt-dlp[default]"'
+$PipLine = 'python -m pip install --user --upgrade "yt-dlp[default,curl-cffi]"'
+# Without curl_cffi YouTube rate-limits subtitle downloads sooner.
+$NoImpersonation = "curl_cffi missing; install: $PipLine"
 $Releases = 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest'
 
 function Stop-WithError([string]$Message, [int]$Code = 1) {
@@ -128,12 +130,17 @@ function Get-Hint([string]$Text) {
     return $null
 }
 
+function Get-Impersonation([string]$Text) {
+    if ($Text -match 'no impersonate target is available') { return "`nwarning   $NoImpersonation" }
+    return ''
+}
+
 function Stop-YtDlpFailed([string]$What, [string]$Text, [string]$Version) {
     $hint = Get-Hint $Text
     if (-not $hint) { $hint = 'reason not recognised; an outdated yt-dlp is the usual cause, update it and retry' }
     $errors = @($Text -split "`n" | Where-Object { $_ -match '^ERROR:' } | Select-Object -Last 3)
     Stop-WithError ("$What failed: $hint" + $(if ($errors) { "`n  " + ($errors -join "`n  ") } else { '' }) +
-        "`nyt-dlp    $Version")
+        (Get-Impersonation $Text) + "`nyt-dlp    $Version")
 }
 
 # 'en-US', 'en-orig' and 'EN' all become 'en'.
@@ -167,7 +174,7 @@ $script:YtDlp = Find-YtDlp
 if (-not $script:YtDlp) {
     Stop-WithError ("yt-dlp is not installed. Either line works, no admin rights needed:`n" +
         "  winget install --id yt-dlp.yt-dlp --exact`n" +
-        "  python -m pip install --user --upgrade `"yt-dlp[default]`"") 2
+        "  $PipLine") 2
 }
 
 $common = @(
@@ -260,6 +267,7 @@ try {
         @($flag, '--sub-langs', $code, '--sub-format', 'json3', '-P', $work, '-o', 'sub'))
     $subPath = Join-Path $work "sub.$code.json3"
     if (-not (Test-Path $subPath)) { Stop-YtDlpFailed "Downloading track $code" $r.Text $version }
+    $note = Get-Impersonation $r.Text
     $doc = [IO.File]::ReadAllText($subPath, $Utf8) | ConvertFrom-Json
 
     # One entry per caption line; automatic captions re-show and grow the previous line.
@@ -316,7 +324,7 @@ try {
         foreach ($ch in @($meta.chapters)) { Write-Output "  [$(Format-Time ([double]$ch.start_time))] $($ch.title)" }
     }
     Write-Output "lines     $lineCount, one per $Every s of speech"
-    Write-Output "file      $file"
+    Write-Output "file      $file$note"
     Write-Output "yt-dlp    $version"
 }
 finally {

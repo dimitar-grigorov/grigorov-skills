@@ -33,7 +33,10 @@ Only when yt-dlp is missing or fails. Give the user the line to run; never insta
 
 - `winget install --id yt-dlp.yt-dlp --exact`: one exe, no admin rights, no Python. The script finds
   it at once; a plain `yt-dlp` command needs a new terminal.
-- With Python: `python -m pip install --user --upgrade "yt-dlp[default]"`.
+- With Python: `python -m pip install --user --upgrade "yt-dlp[default,curl-cffi]"`.
+
+Without curl_cffi YouTube rate-limits subtitles sooner; the winget exe has it. Check:
+`yt-dlp --list-impersonate-targets`.
 
 Subtitles need neither ffmpeg nor Deno. Node, when installed, is passed to yt-dlp as its JavaScript
 runtime; without one yt-dlp warns that the mode is deprecated, and subtitles still came through in

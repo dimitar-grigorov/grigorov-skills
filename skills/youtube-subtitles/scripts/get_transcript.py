@@ -52,7 +52,9 @@ HINTS = (
     (r"Unsupported URL|is not a valid URL", "this is not a video URL yt-dlp understands"),
 )
 
-PIP_LINE = 'python -m pip install --user --upgrade "yt-dlp[default]"'
+PIP_LINE = 'python -m pip install --user --upgrade "yt-dlp[default,curl-cffi]"'
+# Without curl_cffi YouTube rate-limits subtitle downloads sooner.
+NO_IMPERSONATION = f"curl_cffi missing; install: {PIP_LINE}"
 INSTALL = (
     "yt-dlp is not installed. Either line works, no admin rights needed:\n"
     "  winget install --id yt-dlp.yt-dlp --exact\n"
@@ -125,10 +127,14 @@ def hint(text: str) -> str | None:
     return next((h for pattern, h in HINTS if re.search(pattern, text, re.IGNORECASE)), None)
 
 
+def impersonation(text: str) -> str:
+    return f"\nwarning   {NO_IMPERSONATION}" if "no impersonate target is available" in text else ""
+
+
 def failed(what: str, text: str, version: str) -> Failure:
     reason = hint(text) or "reason not recognised; an outdated yt-dlp is the usual cause, update it and retry"
-    errors = [ln for ln in text.splitlines() if ln.startswith("ERROR:")][-3:]
-    return Failure(f"{what} failed: {reason}" + "".join(f"\n  {e}" for e in errors) + f"\nyt-dlp    {version}")
+    errors = "".join(f"\n  {e}" for e in [ln for ln in text.splitlines() if ln.startswith("ERROR:")][-3:])
+    return Failure(f"{what} failed: {reason}{errors}{impersonation(text)}\nyt-dlp    {version}")
 
 
 def base(code: str) -> str:
@@ -356,7 +362,7 @@ def main() -> int:
         for ch in meta["chapters"]:
             print(f"  [{fmt_time(ch.get('start_time') or 0)}] {ch.get('title', '')}")
     print(f"lines     {len(lines)}, one per {max(5, a.every)} s of speech")
-    print(f"file      {path}")
+    print(f"file      {path}{impersonation(out)}")
     print(f"yt-dlp    {version}")
     return 0
 
